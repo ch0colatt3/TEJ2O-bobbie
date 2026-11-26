@@ -118,11 +118,12 @@ void autonomous() {
 
 
 
-void follow_path(){
+/* void follow_path(){
     chassis.setPose(0,0,0);  // changws
     chassis.follow(path_txt, 9, 30000);      //changel
     chassis.waitUntilDone();
 } 
+    */
 
 /**
  * Runs the operator control code.
@@ -143,7 +144,8 @@ void opcontrol() {
     const double LIFT_MAX_POS = 3000.0; //in degrees
     const double TRAY_MAX_POS = 1750.0; 
 
-
+   const double kP = 0.5;
+   const int CENTER_FOV_X = 160; 
 
    
 
@@ -158,38 +160,65 @@ void opcontrol() {
         );
         
         auto objects = ai_vision.get_all_objects();
+        bool found_tag = false;
+        double target_x = 0;
+        double obj_id = -1;
+        
+
         if (objects.size()==0) {
-            pros::lcd::set_text(1,"No Apriltags detected");
+            pros::lcd::set_text(1,"(No) Apriltags detected");
         } else {
             for (auto &obj : objects) {
-                  double x0 = obj.object.tag.x0; // Bottom-left
-                double y0 = obj.object.tag.y0; 
+                double x0 = obj.object.tag.x0; // Bottom-left
+                
                 double x1 = obj.object.tag.x1; // Bottom-right
-                double y1 = obj.object.tag.y1;
-                double x3 = obj.object.tag.x3; // Top-left
-                double y3 = obj.object.tag.y3;
                 
-                // Width: Euclidean distance between bottom-left (0) and bottom-right (1)
-                double width = std::sqrt(std::pow(x1 - x0, 2) + std::pow(y1 - y0, 2));
-                
-                // Height: Euclidean distance between bottom-left (0) and top-left (3)
-                double height = std::sqrt(std::pow(x3 - x0, 2) + std::pow(y3 - y0, 2));
-                
-                // Angle: Slope of the bottom edge (0 to 1)
-                double angle = std::atan2(y1 - y0, x1 - x0) * 180.0 / M_PI;
+                target_x = (x0 + x1)/2.0;
 
-                pros::lcd::print(1, "ID:%d X:%.1f Y:%.1f W:%.1f H:%.1f A:%.1f",
+                pros::lcd::print(1, "ID:%d CenterX:%.1f",
                     obj.id,
-                    x3,
-                    y3,
-                    width,
-                    height,
-                    angle
+                    target_x
                 );
+                found_tag = true;
+                obj_id = obj.id;
+                break;
+
             }
             
         }
-    
+        double error = CENTER_FOV_X - target_x;
+        if (master.get_digital(DIGITAL_LEFT) && found_tag) {
+            
+            int turn_speed = 0;
+
+            //center the tag with 15 pixels
+            if (std::abs(error)>15){
+                turn_speed = error * kP;
+            } else {
+
+                if (obj_id == 2) {   
+                    chassis.turnToHeading(90, 2000); // turn right 90 degrees
+                    pros::lcd::set_text(2, "Right");   
+                             /** turn a specific direction,   **/                      
+                        
+                } else if (obj_id == 7) {
+                    pros::lcd::set_text(2, "Left");
+                    chassis.turnToHeading(-90, 2000); // turn left 90 degrees
+                } else if (obj_id == 3) {
+                    pros::lcd::set_text(2, "Tag 3 centered");
+                } else {
+                    pros::lcd::set_text(2, "Unknown tag centered");
+                }
+            }
+            
+            chassis.arcade(0, turn_speed);
+
+        }
+        else{
+            int throttle = master.get_analog(ANALOG_LEFT_Y);
+            int turn = master.get_analog(ANALOG_RIGHT_X);
+            chassis.arcade(throttle, turn);
+        }
 
        /* int throtle = master.get_analog(ANALOG_LEFT_Y);
         int turn = master.get_analog(ANALOG_RIGHT_X);
@@ -240,7 +269,7 @@ void opcontrol() {
         }
         */ 
         
-        delay (100);
+        pros::delay (100);
     }
         
     
