@@ -1,3 +1,6 @@
+
+#include <algorithm>
+#include <cmath>
 #include "main.h"
 ASSET(path_txt); // means path
 // --- Motors ---
@@ -31,7 +34,7 @@ OdomSensors sensors(nullptr, // vertical tracking wheel 1
 // Placeholder values - you will need to tune these!
 // ControllerSettings(kP,kI,kD, windup, smallError, smallErrorTime, largeError, largeErrorTime, slew);
 /* ControllerSettings lateral_controller(7, 0, 5, 3, 1, 100, 3, 500, 20);
-ControllerSettings angular_controller(6, 0, 9, 3, 1, 100, 3, 500, 10); */
+ControllerSettings angular_controller(6, 0, 9, 3, 1, 100, 3, 500, 10);  */
 ControllerSettings lateral_controller(
     10,
     0,
@@ -68,7 +71,7 @@ Distance distance_sensor(14);
 
 /**
  * A callback function for LLEMU's center button.
- */
+ **/
 void on_center_button() {
     static bool pressed = false;
     pressed = !pressed;
@@ -80,8 +83,8 @@ void on_center_button() {
 }
 
 /**
- * Runs initialization code.
- */
+ * Runs initialization code. **/
+ 
 void initialize() {
     lcd::initialize();
     lcd::set_text(1, "Hello BH Student!");
@@ -126,10 +129,12 @@ void autonomous() {
     */
 
 /**
- * Runs the operator control code.
- */
+ * Runs the operator control code. **/
+ 
 void opcontrol() {
     // Thanks to PROS_USE_SIMPLE_NAMES, we can just say CONTROLLER_MASTER
+    const double TURN_WIDTH_THRESHOLD =70;
+
     Controller master(CONTROLLER_MASTER);
     //speed limits
     const int INTAKE_SPEED = 130;
@@ -146,131 +151,119 @@ void opcontrol() {
 
    const double kP = 0.5;
    const int CENTER_FOV_X = 160; 
+   const int CENTER_TOLERANCE = 15; //pixels
+
+   int last_acted_id=-1; 
+
 
    
 
-    while (true) { //loop
+    while (true) { //loop //
 
         pros::lcd::print(1, "Dist: %d mm | Size: %d",
-            distance_sensor.get(), 
-            distance_sensor.get_object_size()
-        );
-        pros::lcd::print(2, "Speed: %.2f m/s",
-            distance_sensor.get_object_velocity()
-        );
+                distance_sensor.get(), 
+                distance_sensor.get_object_size()
+            );
+            pros::lcd::print(2, "Speed: %.2f m/s",
+                distance_sensor.get_object_velocity()
+            ); 
+        
         
         auto objects = ai_vision.get_all_objects();
         bool found_tag = false;
         double target_x = 0;
-        double obj_id = -1;
-        
+        int obj_id = -1; //(og c)
+        double tag_width = 0;
 
         if (objects.size()==0) {
-            pros::lcd::set_text(1,"(No) Apriltags detected");
+            pros::lcd::set_text(1,"(No) Apriltags detected")
+            ;
+            chassis.arcade(35, 0);
         } else {
             for (auto &obj : objects) {
-                double x0 = obj.object.tag.x0; // Bottom-left
-                
-                double x1 = obj.object.tag.x1; // Bottom-right
-                
-                target_x = (x0 + x1)/2.0;
+                double x0 = obj.object.tag.x0;
+                double y0 = obj.object.tag.y0;
 
-                pros::lcd::print(1, "ID:%d CenterX:%.1f",
-                    obj.id,
-                    target_x
-                );
-                found_tag = true;
+                double x1 = obj.object.tag.x1;
+                double y1 = obj.object.tag.y1;
+
+                double x2 = obj.object.tag.x2;
+                double y2 = obj.object.tag.y2;
+
+                double x3 = obj.object.tag.x3;
+                double y3 = obj.object.tag.y3;
+
+                // Find the left, right, top, and bottom edges
+                double minX = std::min({x0, x1, x2, x3});
+                double maxX = std::max({x0, x1, x2, x3});
+
+                double minY = std::min({y0, y1, y2, y3});
+                double maxY = std::max({y0, y1, y2, y3});
+
+                // Calculate tag size
+                tag_width = maxX - minX;
+                double tag_height = maxY - minY;
+
+                // Calculate center of tag
+                target_x = (x0 + x1 + x2 + x3) / 4.0;
+
                 obj_id = obj.id;
-                break;
+                found_tag = true;
 
+                pros::lcd::print(1, "ID:%d Width:%.1f Height:%.1f",
+                    obj_id, tag_width, tag_height);
+
+                break;
             }
             
         }
         double error = CENTER_FOV_X - target_x;
-        if (master.get_digital(DIGITAL_LEFT) && found_tag) {
-            
-            int turn_speed = 0;
+        //master.get_digital(DIGITAL_LEFT) && 
+        if (found_tag) {
+           
 
-            //center the tag with 15 pixels
-            if (std::abs(error)>15){
-                turn_speed = error * kP;
-            } else {
+            // STEP 1: Center the AprilTag
+            if (std::abs(error) > CENTER_TOLERANCE) {
 
-                if (obj_id == 2) {   
-                    chassis.turnToHeading(90, 2000); // turn right 90 degrees
-                    pros::lcd::set_text(2, "Right");   
-                             /** turn a specific direction,   **/                      
-                        
-                } else if (obj_id == 7) {
+                int turn_speed = error * kP;
+                chassis.arcade(0, -turn_speed);
+
+            }
+
+            // STEP 2: Check if the tag is close enough
+            else if (tag_width < TURN_WIDTH_THRESHOLD) {
+
+                // Tag is still far away: move forward
+                chassis.arcade(35, 0);
+
+            }
+
+            // STEP 3: Tag is close: stop and turn
+            else {
+
+                chassis.arcade(0, 0);
+
+                if (obj_id == 9) {
+
+                    pros::lcd::set_text(2, "Right");
+                    chassis.turnToHeading(90, 2000, {.maxSpeed=60});
+
+                }
+
+                if (obj_id == 14) {
+
                     pros::lcd::set_text(2, "Left");
-                    chassis.turnToHeading(-90, 2000); // turn left 90 degrees
-                } else if (obj_id == 3) {
-                    pros::lcd::set_text(2, "Tag 3 centered");
-                } else {
-                    pros::lcd::set_text(2, "Unknown tag centered");
+                    chassis.turnToHeading(-90, 2000, {.maxSpeed=60});
+
+                }
+                else {
+
+                    pros::lcd::set_text(2, "Unknown tag");
+                    chassis.arcade(50, 0);
                 }
             }
-            
-            chassis.arcade(0, turn_speed);
-
         }
-        else{
-            int throttle = master.get_analog(ANALOG_LEFT_Y);
-            int turn = master.get_analog(ANALOG_RIGHT_X);
-            chassis.arcade(throttle, turn);
-        }
-
-       /* int throtle = master.get_analog(ANALOG_LEFT_Y);
-        int turn = master.get_analog(ANALOG_RIGHT_X);
-
-
-        chassis.curvature(throtle, turn);
-
-        
-        // --- Metric Movement Test (~30cm) ---
-        if (master.get_digital_new_press(DIGITAL_X)) {
-         /*  chassis.setPose(0, 0, 0);
-            chassis.moveToPoint(0, 11.81, 2000);
-            chassis.waitUntilDone(); */ 
-           /*  follow_path();
-            // chassis.moveToPoint(0, 24, 2000);
-            // chassis.turnToHeading(90, 2000);
-        }
-
-       /* //Intake control
-        if (master.get_digital(DIGITAL_R2)) { 
-            intakeMotors.move(INTAKE_SPEED);
-        } else if (master.get_digital(DIGITAL_L2)) {
-            intakeMotors.move(-INTAKE_SPEED);
-        } else {
-            intakeMotors.brake();
-        }
-
-       /* //Get Motor Positions 
-        double currentLiftPos = intakeLiftMotor.get_position();
-        double currentTrayPos = trayLiftMotor.get_position();
-
-       /* //Lift Arm
-        if (master.get_digital(DIGITAL_R1) && currentLiftPos < LIFT_MAX_POS) { //arm up
-            intakeLiftMotor.move(ARM_UP_SPEED);
-        } else if (master.get_digital(DIGITAL_L1) && currentLiftPos > 0) { //arm down
-            intakeLiftMotor.move(-ARM_DOWN_SPEED);
-        } else {
-            intakeLiftMotor.brake();
-        }
-
-       /* //Tray motor
-        if (master.get_digital(DIGITAL_UP) && currentTrayPos < TRAY_MAX_POS) { 
-            trayLiftMotor.move(TRAY_OUT_SPEED);
-        } else if (master.get_digital(DIGITAL_DOWN) && currentTrayPos > 0) { 
-            trayLiftMotor.move(-TRAY_IN_SPEED);
-        } else {
-            trayLiftMotor.brake();
-        }
-        */ 
-        
         pros::delay (100);
     }
         
-    
 }
